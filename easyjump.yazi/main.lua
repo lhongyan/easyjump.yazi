@@ -109,13 +109,108 @@ local status_ej = function(self)
   })
 end
 
+local function build_label_line(st, pos)
+  if st.current_files_count > #st.single_labels then
+    local lbl = st.double_labels[pos]
+    if lbl and st.double_first_key ~= nil and lbl:sub(1, 1) == st.double_first_key then
+      return ui.Line({
+        ui.Span(lbl:sub(1, 1)):fg(st.opt_first_key_fg):bg(st.opt_label_bg),
+        ui.Span(lbl:sub(2, 2) .. " "):fg(st.opt_icon_fg):bg(st.opt_label_bg),
+      })
+    elseif lbl then
+      return ui.Line({
+        ui.Span(lbl .. " "):fg(st.opt_icon_fg):bg(st.opt_label_bg),
+      })
+    end
+  else
+    local lbl = st.single_labels[pos]
+    if lbl then
+      return ui.Line({
+        ui.Span(lbl .. " "):fg(st.opt_icon_fg):bg(st.opt_label_bg),
+      })
+    end
+  end
+  return ui.Line({})
+end
+
+local function build_overlay_line(st, pos, w)
+  local lbl = st.current_files_count > #st.single_labels and st.double_labels[pos] or st.single_labels[pos]
+  if not lbl then
+    return ui.Line({})
+  end
+  local filler = ui.Span(string.rep(" ", math.max(0, w - #lbl))):bg(st.opt_label_bg)
+  if #lbl == 2 and st.double_first_key ~= nil and lbl:sub(1, 1) == st.double_first_key then
+    return ui.Line({
+      ui.Span(lbl:sub(1, 1)):fg(st.opt_first_key_fg):bg(st.opt_label_bg),
+      ui.Span(lbl:sub(2, 2)):fg(st.opt_icon_fg):bg(st.opt_label_bg),
+      filler,
+    })
+  end
+  return ui.Line({
+    ui.Span(lbl):fg(st.opt_icon_fg):bg(st.opt_label_bg),
+    filler,
+  })
+end
+
+local overlay_st = nil
+
+local PreviewOverlay = { _id = "easyjump_preview_overlay" }
+PreviewOverlay.__index = PreviewOverlay
+
+function PreviewOverlay:new(area)
+  return setmetatable({ _area = area }, self)
+end
+
+function PreviewOverlay:reflow()
+  return {}
+end
+
+function PreviewOverlay:redraw()
+  local st = overlay_st
+  if not st or not st.preview_marks or #st.preview_marks == 0 then
+    return {}
+  end
+
+  local area = ui.area("preview")
+
+  local by_row = {}
+  local max_row = 0
+  for _, m in ipairs(st.preview_marks) do
+    by_row[m.row] = m
+    if m.row > max_row then
+      max_row = m.row
+    end
+  end
+  local lines = { ui.Line({ ui.Span("") }) }
+  for r = 1, max_row do
+    local m = by_row[r]
+    if m then
+      local dx = m.dx or 0
+      local line = build_overlay_line(st, m.label_idx, st.opt_preview_w - dx)
+      if dx > 0 then
+        line = ui.Line({ ui.Span(string.rep(" ", dx)):bg(st.opt_label_bg), line })
+      end
+      lines[r + 1] = line
+    else
+      lines[r + 1] = ui.Line({ ui.Span("") })
+    end
+  end
+  return { ui.Text(lines):area(area) }
+end
+
 ---@param st easyjump.state
 local toggle_ui = ya.sync(function(st)
   if st.entity_label_id or st.status_ej_id then
     Entity:children_remove(st.entity_label_id)
     Status:children_remove(st.status_ej_id)
+    if st.modal_overlay_id then
+      Modal:children_remove(st.modal_overlay_id)
+      st.modal_overlay_id = nil
+    end
+    overlay_st = nil
     st.entity_label_id = nil
     st.status_ej_id = nil
+    st.preview_marks = nil
     Entity._inc = Entity._inc - 1
     Status._inc = Status._inc - 1
     ui.render()
@@ -123,33 +218,20 @@ local toggle_ui = ya.sync(function(st)
   end
 
   local entity_label = function(self)
-    local file = self._file
-    local pos = st.files_indices[tostring(file.url)]
+    local pos = st.files_indices[tostring(self._file.url)]
     if not pos then
       return ui.Line({})
-    elseif st.current_files_count > #st.single_labels then
-      if
-        st.double_first_key ~= nil
-        and st.double_labels[pos]:sub(1, 1) == st.double_first_key
-      then
-        return ui.Line({
-          ui.Span(st.double_labels[pos]:sub(1, 1)):fg(st.opt_first_key_fg),
-          ui.Span(st.double_labels[pos]:sub(2, 2) .. " "):fg(st.opt_icon_fg),
-        })
-      else
-        return ui.Line({
-          ui.Span(st.double_labels[pos] .. " "):fg(st.opt_icon_fg),
-        })
-      end
-    else
-      return ui.Line({
-        ui.Span(st.single_labels[pos] .. " "):fg(st.opt_icon_fg),
-      })
     end
+    return build_label_line(st, pos)
   end
   st.entity_label_id = Entity:children_add(entity_label, 2001)
-
   st.status_ej_id = Status:children_add(status_ej, 1001, Status.LEFT)
+
+  if st.preview_marks and #st.preview_marks > 0 and Modal then
+    overlay_st = st
+    st.modal_overlay_id = Modal:children_add(PreviewOverlay, 100)
+  end
+
   ui.render()
 end)
 
@@ -157,6 +239,7 @@ end)
 ---@param str string?
 local update_double_first_key = ya.sync(function(state, str)
   state.double_first_key = str
+  ui.render()
 end)
 
 ---@class(exact) easyjump.state
@@ -170,14 +253,20 @@ end)
 ---@field input_cands table[]
 ---@field entity_label_id number
 ---@field status_ej_id number
----@field files_indices table<string, number> # file url to index
+---@field files_indices table<string, number> # file url to label index (Entity panes)
+---@field opt_panes string[]
+---@field opt_label_bg string
+---@field opt_preview_dx number
+---@field opt_preview_w number
+---@field modal_overlay_id number?
+---@field preview_marks table[]? # { row, label_idx, dx }
+---@field orig_tab_redraw function?
 ---@field current_files_count number
 ---@field double_first_key string?
 
 ---@class easyjump.InitResult
 ---@field current_files_count number
----@field cursor number
----@field offset number
+---@field targets table[] # { url, pane, pos, offset, cursor } in label order
 ---@field first_key_of_label table<string, string>
 ---@field single_labels string[]
 ---@field input_keys string[]
@@ -185,28 +274,66 @@ end)
 ---@field double_key_files table<string, number>
 ---@field input_cands table[]
 
--- init to record file position and the file num
+-- Collect visible files across parent / current / preview panes
 ---@param state easyjump.state
 ---@return easyjump.InitResult?
 local init = ya.sync(function(state)
   state.files_indices = {}
+  state.preview_marks = {}
+  local targets = {}
+
+  for _, pane in ipairs(state.opt_panes) do
+    local folder
+    if pane == "parent" then
+      folder = cx.active.parent
+    elseif pane == "current" then
+      folder = cx.active.current
+    elseif pane == "preview" then
+      folder = cx.active.preview and cx.active.preview.folder
+    end
+
+    if folder and folder.window then
+      for i, file in ipairs(folder.window) do
+        local url = tostring(file.url)
+        local exists = state.files_indices[url]
+        if not exists then
+          for _, m in ipairs(state.preview_marks) do
+            if targets[m.label_idx] and targets[m.label_idx].url == url then
+              exists = m.label_idx
+              break
+            end
+          end
+        end
+        if not exists then
+          exists = #targets + 1
+          targets[exists] = {
+            url = url,
+            pane = pane,
+            pos = i,
+            offset = folder.offset or 0,
+            cursor = folder.cursor or 0,
+          }
+          if pane == "preview" then
+            state.preview_marks[#state.preview_marks + 1] = { row = i, label_idx = exists, dx = state.opt_preview_dx }
+          else
+            state.files_indices[url] = exists
+          end
+        end
+      end
+    end
+  end
+
+  state.current_files_count = #targets
   local first_key_of_label = {}
-  local folder = cx.active.current
-
-  local visible_files = folder.window
-  state.current_files_count = #visible_files
-
-  for i, file in ipairs(visible_files) do
-    state.files_indices[tostring(file.url)] = i
-    if state.current_files_count > #state.single_labels then
-      first_key_of_label[state.double_labels[i]:sub(1, 1)] = ""
+  if state.current_files_count > #state.single_labels then
+    for i = 1, math.min(state.current_files_count, #state.double_labels) do
+      first_key_of_label[state.double_labels[i]:sub(1, 1)] = true
     end
   end
 
   return {
     current_files_count = state.current_files_count,
-    cursor = folder.cursor,
-    offset = folder.offset,
+    targets = targets,
     first_key_of_label = first_key_of_label,
     single_labels = state.single_labels,
     input_keys = state.input_keys,
@@ -230,6 +357,20 @@ return {
     opts = opts or {}
     state.opt_icon_fg = opts.icon_fg or "#fda1a1"
     state.opt_first_key_fg = opts.first_key_fg or "#df6249"
+    state.opt_label_bg = opts.label_bg or "#282828"
+    state.opt_preview_dx = opts.preview_dx or 0
+    state.opt_preview_w = opts.preview_w or 4
+
+    local default_panes = { "parent", "current", "preview" }
+    local allowed = { parent = true, current = true, preview = true }
+    local panes, seen = {}, {}
+    for _, p in ipairs(opts.panes or default_panes) do
+      if allowed[p] and not seen[p] then
+        panes[#panes + 1] = p
+        seen[p] = true
+      end
+    end
+    state.opt_panes = #panes > 0 and panes or default_panes
 
     -- Configure hint keys
     local using_custom_keys = opts.first_keys ~= nil or opts.second_keys ~= nil

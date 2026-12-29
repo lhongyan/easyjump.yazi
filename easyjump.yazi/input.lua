@@ -1,5 +1,17 @@
 local M = {}
 
+local function jump_to(target)
+  if not target then
+    return false
+  end
+  if target.pane == "current" then
+    ya.emit("arrow", { target.pos - target.cursor - 1 + target.offset })
+  else
+    ya.emit("reveal", { target = target.url })
+  end
+  return true
+end
+
 -- State machine for reading input keys
 -- Each state is a separate function. Type annotations document which fields are used.
 
@@ -23,8 +35,11 @@ local function read_single_key(ctx)
     else
       local key = ctx.input_keys[cand]
       local file_index = ctx.single_key_files[key]
-      if file_index and file_index <= ctx.current_files_count then
-        ya.emit("arrow", { file_index - ctx.cursor - 1 + ctx.offset })
+      if
+        file_index
+        and file_index <= ctx.current_files_count
+        and jump_to(ctx.targets[file_index])
+      then
         return -- jumped
       end
       -- invalid key for current file count, wait for next
@@ -81,8 +96,11 @@ local function read_double_second_key(ctx, first_key, update_double_first_key)
       local second_key = ctx.input_keys[cand]
       local double_key = first_key .. second_key
       local file_index = ctx.double_key_files[double_key]
-      if file_index and file_index <= ctx.current_files_count then
-        ya.emit("arrow", { file_index - ctx.cursor - 1 + ctx.offset })
+      if
+        file_index
+        and file_index <= ctx.current_files_count
+        and jump_to(ctx.targets[file_index])
+      then
         return "jumped"
       end
       -- invalid second key, wait for next

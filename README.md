@@ -1,5 +1,51 @@
 # easyjump.yazi
 
+> **Fork note (`lhongyan/easyjump.yazi`)**: this fork extends easyjump to jump across
+> **all three columns** (parent / current / preview panes), not just the current column.
+
+## Multi-pane behavior (fork)
+
+- Labels are assigned across enabled panes in order (left → middle → right) and shown for all
+  enabled panes at once (`[EJ]` in the status bar while active).
+  - **Middle (`current`)**: moves the cursor in place with `arrow` (does not change cwd).
+  - **Left (`parent`)**: runs `reveal` to jump up to the parent directory and hover that sibling item.
+  - **Right (`preview`)**: runs `reveal` to enter the previewed directory and hover that child item.
+    Only directory previews contain file rows, so labels appear in the right pane only when a
+    directory listing is previewed. Right-pane labels are drawn via a `Modal` child component
+    (`ui.area("preview")`), because directory previews render in a separate Lua VM.
+- Total visible targets ≤25 use single-key labels; >25 use double-key labels (with first-key
+  highlight). Press `Esc` or `z` to cancel; `Backspace` goes back one key in double-key mode.
+
+Install from the fork:
+
+```sh
+ya pkg add lhongyan/easyjump.yazi:easyjump
+```
+
+Configuration (`~/.config/yazi/init.lua`):
+
+```lua
+require("easyjump"):setup({
+  icon_fg = "#d79921",          -- label color
+  first_key_fg = "#fe8019",     -- color of the already-typed first char of a double-key label
+  label_bg = "#282828",         -- label background color (use your theme background)
+  panes = { "parent", "current", "preview" }, -- default; subset of these panes
+  preview_dx = 0,               -- right-pane horizontal offset from preview content left edge
+  preview_w = 4,                -- width of the right-pane label background block
+})
+```
+
+Keymap (`~/.config/yazi/keymap.toml`):
+
+```toml
+[[mgr.prepend_keymap]]
+on   = [ "e", "f" ]
+run  = "plugin easyjump"
+desc = "Jump to a visible file by label (easyjump)"
+```
+
+---
+
 A yazi plugin for quickly jumping to the visible files.
 
 A bit like [hop.nvim](https://github.com/smoka7/hop.nvim) in Neovim but for yazi.
